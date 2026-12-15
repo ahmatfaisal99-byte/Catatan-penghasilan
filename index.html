@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Catatan Pembukuan Warung</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Font Awesome untuk Ikon -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Gaya Tabel Bergaris Penuh ala Aplikasi Catatan HP */
+        .notes-table {
+            border-collapse: collapse;
+            width: 100%;
+        }
+        .notes-table th,
+        .notes-table td {
+            border: 1px solid #cbd5e1;
+            padding: 0;
+        }
+        /* Sel nominal custom agar tidak memicu keyboard bawaan HP */
+        .notes-cell-box {
+            width: 100%;
+            min-height: 40px;
+            padding: 8px 9px;
+            font-size: 13.5px;
+            color: #1e293b;
+            display: flex;
+            align-items: center;
+            cursor: pointer;
+            user-select: none;
+            transition: background-color 0.15s ease, box-shadow 0.15s ease;
+            word-break: break-word;
+        }
+        .notes-cell-box:hover {
+            background-color: #f8fafc;
+        }
+        /* Highlight sel yang sedang aktif diketik dengan keyboard custom */
+        .notes-cell-active {
+            background-color: #fef08a !important;
+            box-shadow: inset 0 0 0 2px #f59e0b;
+        }
+        /* Kursor berkedip simulasi pada sel aktif */
+        .notes-cell-active::after {
+            content: '';
+            display: inline-block;
+            width: 1.5px;
+            height: 15px;
+            background-color: #d97706;
+            margin-left: 2px;
+            animation: blinkCursor 0.9s infinite;
+        }
+        @keyframes blinkCursor {
+            0%, 49% { opacity: 1; }
+            50%, 100% { opacity: 0; }
+        }
+        /* Animasi tombol keyboard saat ditekan */
+        .keypad-btn {
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+        .keypad-btn:active {
+            transform: scale(0.96);
+        }
+        body {
+            -webkit-tap-highlight-color: transparent;
+        }
+    </style>
+
+    <!-- Firebase Realtime Database SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-analytics.js";
+        import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-database.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyB0nSssv1hqfiObRm1rO4NzcsUhlQx2xX4",
+            authDomain: "kalkulator-76368.firebaseapp.com",
+            databaseURL: "https://kalkulator-76368-default-rtdb.asia-southeast1.firebasedatabase.app",
+            projectId: "kalkulator-76368",
+            storageBucket: "kalkulator-76368.firebasestorage.app",
+            messagingSenderId: "1078338844817",
+            appId: "1:1078338844817:web:c38fd96aaeb8e64f002730",
+            measurementId: "G-T0E17XQQ9N"
+        };
+
+        let db = null;
+        let warungRef = null;
+        let isApplyingRemote = false;
+
+        try {
+            const app = initializeApp(firebaseConfig);
+            try {
+                getAnalytics(app);
+            } catch (analyticsErr) {
+                console.warn("Analytics dilewati (misal saat dibuka dari file lokal):", analyticsErr);
+            }
+            db = getDatabase(app);
+            warungRef = ref(db, "pembukuan_warung/utama");
+        } catch (err) {
+            console.error("Gagal inisialisasi Firebase:", err);
+            if (typeof window.setSyncStatus === "function") {
+                window.setSyncStatus("error", "Config Firebase error");
+            }
+        }
+
+        // Kirim data ke Firebase Realtime Database
+        window.saveToRealtimeDB = function(stateObj) {
+            if (!warungRef || isApplyingRemote) return;
+            if (typeof window.setSyncStatus === "function") {
+                window.setSyncStatus("syncing", "Menyimpan ke Cloud...");
+            }
+            const cleanPayload = JSON.parse(JSON.stringify(stateObj));
+            set(warungRef, cleanPayload)
+                .then(() => {
+                    if (typeof window.setSyncStatus === "function") {
+                        window.setSyncStatus("online", "Realtime DB aktif");
+                    }
+                })
+                .catch((err) => {
+                    console.error("Gagal simpan ke Realtime Database:", err);
+                    if (typeof window.setSyncStatus === "function") {
+                        window.setSyncStatus("error", "Gagal kirim Cloud");
+                    }
+                });
+        };
+
+        // Dengarkan perubahan data secara real-time dari Firebase
+        window.listenRealtimeDB = function(onRemoteData) {
+            if (!warungRef) return;
+            onValue(warungRef, (snapshot) => {
+                if (!snapshot.exists()) {
+                    if (typeof window.setSyncStatus === "function") {
+                        window.setSyncStatus("online", "Realtime DB siap");
+                    }
+                    return;
+                }
+                const remoteData = snapshot.val();
+                if (!remoteData || typeof remoteData !== "object") return;
+
+                isApplyingRemote = true;
+                try {
+                    onRemoteData(remoteData);
+                    if (typeof window.setSyncStatus === "function") {
+                        window.setSyncStatus("online", "Tersinkron Realtime");
+                    }
+                } finally {
+                    isApplyingRemote = false;
+                }
+            }, (err) => {
+                console.error("Error listener Realtime DB:", err);
+                if (typeof window.setSyncStatus === "function") {
+                    window.setSyncStatus("error", "Mode lokal (cek Rules/DB)");
+                }
+            });
+        };
+    </script>
+</head>
+<body class="bg-stone-100 text-slate-800 font-sans antialiased min-h-screen flex flex-col">
+
+    <!-- Container Utama Bergaya Kertas Catatan HP -->
+    <div id="app-container" class="max-w-2xl w-full mx-auto bg-white min-h-screen sm:min-h-0 sm:my-6 sm:rounded-2xl sm:shadow-md sm:border sm:border-stone-200 flex flex-col justify-between overflow-hidden transition-all duration-200">
+
+        <div>
+            <!-- Header Kalender Indonesia (Bulan Januari–Desember & Tahun Bebas) -->
+            <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-stone-200 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <!-- Navigasi Kalender Bulan & Tahun -->
+                <div class="flex items-center gap-1.5">
+                    <button onclick="changeMonth(-1)" title="Bulan Sebelumnya"
+                        class="w-8 h-8 flex items-center justify-center rounded-xl bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-slate-700 text-xs transition">
+                        <i class="fa-solid fa-chevron-left"></i>
+                    </button>
+
+                    <!-- Dropdown Bulan Indonesia -->
+                    <div class="relative">
+                        <select id="month-selector" onchange="onCalendarChange()"
+                            class="appearance-none bg-amber-50 hover:bg-amber-100/80 border border-amber-200 text-slate-800 text-xs font-bold pl-3 pr-7 py-2 rounded-xl cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400 transition">
+                            <option value="0">Januari</option>
+                            <option value="1">Februari</option>
+                            <option value="2">Maret</option>
+                            <option value="3">April</option>
+                            <option value="4">Mei</option>
+                            <option value="5">Juni</option>
+                            <option value="6">Juli</option>
+                            <option value="7">Agustus</option>
+                            <option value="8">September</option>
+                            <option value="9">Oktober</option>
+                            <option value="10">November</option>
+                            <option value="11">Desember</option>
+                        </select>
+                        <i class="fa-solid fa-chevron-down text-[10px] text-amber-700 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                    </div>
+
+                    <!-- Input Tahun Bebas (Tahun Berapa Pun) -->
+                    <div class="flex items-center bg-stone-100 border border-stone-200 rounded-xl px-1.5 py-1">
+                        <button onclick="changeYear(-1)" title="Tahun Sebelumnya" class="w-5 h-6 flex items-center justify-center text-slate-500 hover:text-slate-800 text-[10px]">
+                            <i class="fa-solid fa-minus"></i>
+                        </button>
+                        <input type="number" id="year-input" min="1900" max="2999" value="2026"
+                            onchange="onCalendarChange()"
+                            class="w-12 text-center bg-transparent text-xs font-bold text-slate-800 outline-none appearance-none">
+                        <button onclick="changeYear(1)" title="Tahun Berikutnya" class="w-5 h-6 flex items-center justify-center text-slate-500 hover:text-slate-800 text-[10px]">
+                            <i class="fa-solid fa-plus"></i>
+                        </button>
+                    </div>
+
+                    <button onclick="changeMonth(1)" title="Bulan Berikutnya"
+                        class="w-8 h-8 flex items-center justify-center rounded-xl bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-slate-700 text-xs transition">
+                        <i class="fa-solid fa-chevron-right"></i>
+                    </button>
+                </div>
+
+                <!-- Tombol Aksi Kanan (Undo, Salin WA, Excel, Simpan) -->
+                <div class="flex items-center gap-1">
+                    <button onclick="goToToday()" title="Ke Bulan Hari Ini"
+                        class="px-2.5 h-8 flex items-center justify-center rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-700 text-[11px] font-semibold transition">
+                        Hari Ini
+                    </button>
+                    <button onclick="undoLastChange()" id="btn-undo" title="Urungkan (Undo)" disabled
+                        class="w-8 h-8 flex items-center justify-center rounded-full text-slate-500 hover:bg-stone-100 disabled:opacity-35 transition">
+                        <i class="fa-solid fa-rotate-left text-xs"></i>
+                    </button>
+                    <button onclick="copyAsText()" title="Salin Catatan ke WhatsApp"
+                        class="w-8 h-8 flex items-center justify-center rounded-full text-slate-600 hover:bg-stone-100 transition">
+                        <i class="fa-regular fa-copy text-xs"></i>
+                    </button>
+                    <button onclick="exportToCSV()" title="Unduh Excel / CSV"
+                        class="w-8 h-8 flex items-center justify-center rounded-full text-slate-600 hover:bg-stone-100 transition">
+                        <i class="fa-solid fa-file-arrow-down text-xs"></i>
+                    </button>
+                </div>
+            </header>
+
+            <!-- Area Isi Catatan -->
+            <main class="px-3.5 sm:px-6 pt-4 pb-6">
+
+                <!-- Judul Catatan Sesuai Bulan & Tahun Kalender -->
+                <div class="mb-3.5">
+                    <div class="flex items-baseline justify-between gap-2">
+                        <h1 id="note-title" class="text-2xl sm:text-[26px] font-bold text-slate-900 tracking-tight">
+                            Desember 2026
+                        </h1>
+                        <span id="days-info" class="text-[11px] font-medium text-slate-500 bg-stone-100 px-2.5 py-0.5 rounded-full">
+                            31 hari
+                        </span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 mt-1">
+                        <span id="last-updated">Tersimpan di perangkat</span>
+                        <span>|</span>
+                        <span id="char-count">0 karakter</span>
+                        <span>|</span>
+                        <span id="db-sync-status" class="text-emerald-600 font-medium">
+                            <i class="fa-solid fa-check-circle mr-0.5"></i> Tersimpan otomatis
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Tabel Bergaris Penuh (Tgl | Pendapatan | Simpanan | Pengeluaran) -->
+                <div class="overflow-x-auto">
+                    <table class="notes-table text-sm">
+                        <thead>
+                            <tr class="bg-stone-50 text-slate-700 text-xs font-bold">
+                                <th class="w-14 py-2.5 px-1 text-center">Tgl</th>
+                                <th class="py-2.5 px-2.5 text-left">Pendapatan</th>
+                                <th class="py-2.5 px-2.5 text-left">Simpanan</th>
+                                <th class="py-2.5 px-2.5 text-left">Pengeluaran</th>
+                                <th class="w-7 py-2.5 text-center text-slate-400 font-normal" title="Kosongkan Baris">×</th>
+                            </tr>
+                        </thead>
+                        <tbody id="table-body">
+                            <!-- Baris tanggal sesuai kalender bulan & tahun dirender oleh JS -->
+                        </tbody>
+                        <!-- Baris Terakhir Menyatu dengan Garis Tabel: TOTAL OTOMATIS -->
+                        <tfoot>
+                            <tr class="bg-amber-50 font-bold text-slate-900 text-xs sm:text-sm">
+                                <td class="py-3 px-1 text-center uppercase tracking-tight text-slate-700">Total</td>
+                                <td id="total-pendapatan" class="py-3 px-2.5 text-left text-emerald-700 whitespace-nowrap">0</td>
+                                <td id="total-simpanan" class="py-3 px-2.5 text-left text-blue-700 whitespace-nowrap">0</td>
+                                <td id="total-pengeluaran" class="py-3 px-2.5 text-left text-rose-700 whitespace-nowrap">0</td>
+                                <td class="py-3 text-center text-slate-400 text-[10px]">∑</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+
+                <!-- Tombol Aksi Cepat di Bawah Tabel -->
+                <div class="mt-2.5 flex items-center justify-between">
+                    <span class="text-[11px] text-slate-400">
+                        <i class="fa-solid fa-hand-pointer mr-1 text-amber-500"></i>Ketuk kotak angka untuk membuka keyboard angka
+                    </span>
+                    <button onclick="openClearSheetModal()"
+                        class="text-xs font-medium text-rose-500 hover:text-rose-700 px-2 py-1 rounded-lg transition">
+                        Kosongkan Bulan Ini
+                    </button>
+                </div>
+
+                <!-- Area Catatan Bebas di Bawah Tabel -->
+                <div class="mt-4">
+                    <textarea id="free-notes" rows="4"
+                        onfocus="closeCustomKeypad()"
+                        placeholder="Catatan tambahan bulan ini (ketuk di sini untuk tulis teks)&#10;Contoh:&#10;Tgl 10 beli kulkas 2jt sisa minjem ke abah&#10;Umbro 400.000"
+                        class="w-full text-sm leading-relaxed text-slate-800 bg-transparent border border-dashed border-stone-300 focus:border-amber-400 focus:bg-amber-50/30 rounded-xl p-3 outline-none resize-y transition"
+                        oninput="updateFreeNotes(this.value)"></textarea>
+                </div>
+                <!-- Ringkasan Sisa Simpanan (Pengeluaran Mengurangi Simpanan) -->
+                <div class="mt-4 bg-stone-50 border border-stone-200/80 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div>
+                        <div class="font-semibold text-slate-700">Sisa Simpanan <span class="text-blue-700">(Simpanan − Pengeluaran)</span></div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">Pengeluaran mengurangi <span class="font-semibold text-slate-700">Simpanan</span>, bukan Pendapatan.</div>
+                    </div>
+                    <div id="net-balance" class="text-base font-bold text-slate-900">
+                        Rp 0
+                    </div>
+                </div>
+
+            </main>
+        </div>
+
+        <!-- Toolbar Bawah Ala Aplikasi Catatan HP (Muncul saat Keyboard Custom tertutup) -->
+        <footer id="bottom-toolbar" class="sticky bottom-0 z-20 bg-white border-t border-stone-200 px-4 py-2.5 flex items-center justify-around text-slate-600">
+            <button onclick="copyAsText()" class="flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg hover:bg-stone-100 active:bg-stone-200 transition">
+                <i class="fa-brands fa-whatsapp text-sm text-emerald-600"></i>
+                <span class="text-[10px] font-medium">Salin WA</span>
+            </button>
+            <button onclick="exportToCSV()" class="flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg hover:bg-stone-100 active:bg-stone-200 transition">
+                <i class="fa-solid fa-file-excel text-sm text-emerald-700"></i>
+                <span class="text-[10px] font-medium">Excel/CSV</span>
+            </button>
+            <button onclick="openClearSheetModal()" class="flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg hover:bg-rose-50 text-rose-600 transition">
+                <i class="fa-solid fa-eraser text-sm"></i>
+                <span class="text-[10px] font-medium">Reset Bulan</span>
+            </button>
+        </footer>
+
+    </div>
+
+    <!-- KEYBOARD ANGKA CUSTOM BAWAAN APLIKASI (Tanpa Keyboard Bawaan HP) -->
+    <div id="custom-keypad" class="fixed bottom-0 left-0 right-0 z-50 bg-stone-200/95 backdrop-blur-md border-t border-stone-300 shadow-[0_-6px_24px_rgba(0,0,0,0.12)] transform translate-y-full transition-transform duration-200 ease-out">
+        <div class="max-w-2xl mx-auto p-2 sm:p-3">
+            <!-- Bar Info Sel yang Sedang Diedit -->
+            <div class="flex items-center justify-between bg-white/90 rounded-xl px-3 py-1.5 mb-2 border border-stone-300/80 text-xs">
+                <div class="flex items-center gap-2 overflow-hidden">
+                    <span id="keypad-target-label" class="font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-md whitespace-nowrap">
+                        Tgl 1 • Pendapatan
+                    </span>
+                    <span id="keypad-preview-val" class="font-bold text-slate-900 text-sm truncate">
+                        0
+                    </span>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="keypadInsertStrip()"
+                        class="keypad-btn px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-slate-700 font-semibold text-[11px] border border-stone-300">
+                        Strip (---)
+                    </button>
+                    <button type="button" onclick="keypadMoveNext()" title="Pindah ke kolom berikutnya"
+                        class="keypad-btn px-2.5 py-1 rounded-lg bg-slate-800 text-white font-semibold text-[11px]">
+                        Lanjut <i class="fa-solid fa-arrow-right ml-0.5 text-[10px]"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Grid Tombol Angka 1–9, 0, 00, 000, Hapus, Clear, dan Centang (✓) -->
+            <div class="grid grid-cols-4 gap-1.5 sm:gap-2">
+                <!-- Baris 1: 1, 2, 3, Hapus (Backspace) -->
+                <button type="button" onclick="keypadPress('1')"
+                    class="keypad-btn h-12 sm:h-13 bg-white hover:bg-stone-50 active:bg-stone-200 rounded-xl shadow-xs border border-stone-300/70 text-xl font-bold text-slate-800 flex items-center justify-center">
+                    1
+                </button>
+                <button type="button" onclick="keypadPress('2')"
+                    class="keypad-btn h-12 sm:h-13 bg-white hover:bg-stone-50 active:bg-stone-200 rounded-xl shadow-xs border border-stone-300/70 text-xl font-bold text-slate-800 flex items-center justify-center">
+                    2
+                </button>
+                <button type="button" onclick="keypadPress('3')"
+                    class="keypad-btn h-12 sm:h-13 bg-white hover:bg-stone-50 active:bg-stone-200 rounded-xl shadow-xs border border-stone-300/70 text-xl font-bold text-slate-800 flex items-center justify-center">
+                    3
+                </button>
+                <button type="button" onclick="keypadBackspace()" title="Hapus 1 Angka"
+                    class="keypad-btn h-12 sm:h-13 bg-rose-50 hover:bg-rose-100 active:bg-rose-200 rounded-xl shadow-xs border border-rose-200 text-lg font-bold text-rose-600 flex items-center justify-center">
+                    <i class="fa-solid fa-delete-left"></i>
+                </button>
+
+                <!-- Baris 2: 4, 5, 6, Bersihkan (C) -->
+                <button type="button" onclick="keypadPress('4')"
+                    class="keypad-btn h-12 sm:h-13 bg-white hover:bg-stone-50 active:bg-stone-200 rounded-xl shadow-xs border border-stone-300/70 text-xl font-bold text-slate-800 flex items-center justify-center">
+                    4
+                </button>
+                <button type="button" onclick="keypadPress('5')"
+                    class="keypad-btn h-12 sm:h-13 bg-white hover:bg-stone-50 active:bg-stone-200 rounded-xl shadow-xs border border-stone-300/70 text-xl font-bold text-slate-800 flex items-center justify-center">
+                    5
+                </button>
+                <button type="button" onclick="keypadPress('6')"
+                    class="keypad-btn h-12 sm:h-13 bg-white hover:bg-stone-50 active:bg-stone-200 rounded-xl shadow-xs border border-stone-300/70 text-xl font-bold text-slate-800 flex items-center justify-center">
+                    6
+                </button>
+                <button type="button" onclick="keypadClear()" title="Bersihkan Sel"
+                    class="keypad-btn h-12 sm:h-13 bg-stone-300/80 hover:bg-stone-300 active:bg-stone-400 rounded-xl shadow-xs border border-stone-400/50 text-base font-bold text-slate-700 flex items-center justify-center">
+                    C
+                </button>
+
+                <!-- Baris 3: 7, 8, 9, dan Tombol Centang (✓) memanjang 2 baris di pojok kanan bawah -->
+                <button type="button" onclick="keypadPress('7')"
+                    class="keypad-btn h-12 sm:h-13 bg-white hover:bg-stone-50 active:bg-stone-200 rounded-xl shadow-xs border border-stone-300/70 text-xl font-bold text-slate-800 flex items-center justify-center">
+                    7
+                </button>
+                <button type="button" onclick="keypadPress('8')"
+                    class="keypad-btn h-12 sm:h-13 bg-white hover:bg-stone-50 active:bg-stone-200 rounded-xl shadow-xs border border-stone-300/70 text-xl font-bold text-slate-800 flex items-center justify-center">
+                    8
+                </button>
+                <button type="button" onclick="keypadPress('9')"
+                    class="keypad-btn h-12 sm:h-13 bg-white hover:bg-stone-50 active:bg-stone-200 rounded-xl shadow-xs border border-stone-300/70 text-xl font-bold text-slate-800 flex items-center justify-center">
+                    9
+                </button>
+
+                <!-- Tombol Centang (✓) di Pojok Kanan Bawah untuk Selesai / Oke -->
+                <button type="button" onclick="keypadDone()" title="Selesai / Oke"
+                    class="keypad-btn row-span-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 rounded-xl shadow-md border border-emerald-700 text-2xl font-bold text-white flex flex-col items-center justify-center gap-0.5">
+                    <i class="fa-solid fa-check"></i>
+                    <span class="text-[10px] font-semibold tracking-wide uppercase">Oke</span>
+                </button>
+
+                <!-- Baris 4 (Paling Bawah): 0, 00, 000 -->
+                <button type="button" onclick="keypadPress('0')"
+                    class="keypad-btn h-12 sm:h-13 bg-white hover:bg-stone-50 active:bg-stone-200 rounded-xl shadow-xs border border-stone-300/70 text-xl font-bold text-slate-800 flex items-center justify-center">
+                    0
+                </button>
+                <button type="button" onclick="keypadPress('00')"
+                    class="keypad-btn h-12 sm:h-13 bg-amber-50 hover:bg-amber-100 active:bg-amber-200 rounded-xl shadow-xs border border-amber-300/80 text-lg font-bold text-amber-900 flex items-center justify-center">
+                    00
+                </button>
+                <button type="button" onclick="keypadPress('000')"
+                    class="keypad-btn h-12 sm:h-13 bg-amber-50 hover:bg-amber-100 active:bg-amber-200 rounded-xl shadow-xs border border-amber-300/80 text-lg font-bold text-amber-900 flex items-center justify-center">
+                    000
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notifikasi -->
+    <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 transform -translate-y-10 opacity-0 transition-all duration-200 pointer-events-none">
+        <div class="bg-slate-800 text-white px-4 py-2 rounded-full shadow-lg text-xs font-medium flex items-center gap-2 whitespace-nowrap">
+            <i class="fa-solid fa-circle-check text-amber-400"></i>
+            <span id="toast-msg">Tersimpan</span>
+        </div>
+    </div>
+
+    <!-- Modal Konfirmasi Kosongkan Bulan -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl border border-stone-200">
+            <h3 id="modal-title" class="text-base font-bold text-slate-900 mb-1.5">Konfirmasi</h3>
+            <p id="modal-desc" class="text-xs sm:text-sm text-slate-600 leading-relaxed mb-5">Apakah Anda yakin?</p>
+            <div class="flex justify-end gap-2">
+                <button onclick="closeConfirmModal()" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-stone-100 hover:bg-stone-200 transition">
+                    Batal
+                </button>
+                <button id="modal-confirm-btn" class="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 transition">
+                    Ya, Kosongkan
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const STORAGE_KEY = 'warung_kalender_keypad_v1';
+        const MONTH_NAMES_ID = [
+            'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+        ];
+        const DAY_NAMES_SHORT_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+        const FIELD_LABELS_ID = {
+            pendapatan: 'Pendapatan',
+            simpanan: 'Simpanan',
+            pengeluaran: 'Pengeluaran'
+        };
+        const FIELD_ORDER = ['pendapatan', 'simpanan', 'pengeluaran'];
+
+        // State utama aplikasi berbasis kalender bulan & tahun
+        const appState = {
+            selectedYear: new Date().getFullYear(),
+            selectedMonth: new Date().getMonth(),
+            records: {}
+        };
+
+        let activeCell = null;
+        let undoStack = [];
+
+        // Perbarui indikator status koneksi Realtime Database
+        window.setSyncStatus = function(mode, label) {
+            const el = document.getElementById('db-sync-status');
+            if (!el) return;
+            if (mode === 'online') {
+                el.className = 'text-emerald-600 font-medium';
+                el.innerHTML = `<i class="fa-solid fa-cloud-check mr-0.5"></i> ${label}`;
+            } else if (mode === 'syncing') {
+                el.className = 'text-amber-600 font-medium';
+                el.innerHTML = `<i class="fa-solid fa-rotate fa-spin mr-0.5"></i> ${label}`;
+            } else if (mode === 'error') {
+                el.className = 'text-rose-600 font-medium';
+                el.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-0.5"></i> ${label}`;
+            } else {
+                el.className = 'text-slate-500 font-medium';
+                el.innerHTML = `<i class="fa-solid fa-hard-drive mr-0.5"></i> ${label}`;
+            }
+        };
+
+        // Bentuk kunci penyimpanan unik per tahun & bulan (misal: "2026-11" untuk Desember 2026)
+        function getMonthKey(year, month) {
+            return `${year}-${String(month).padStart(2, '0')}`;
+        }
+
+        // Hitung jumlah hari akurat sesuai kalender Indonesia (termasuk tahun kabisat)
+        function getDaysInMonth(year, month) {
+            return new Date(year, month + 1, 0).getDate();
+        }
+
+        // Nama hari singkat dalam Bahasa Indonesia untuk tanggal tertentu
+        function getIndonesianDayName(year, month, day) {
+            const d = new Date(year, month, day);
+            return DAY_NAMES_SHORT_ID[d.getDay()];
+        }
+
+        // Format waktu pembaruan terakhir
+        function getFormattedTimestamp() {
+            const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+            const now = new Date();
+            const dayName = days[now.getDay()];
+            const date = now.getDate();
+            const monthName = MONTH_NAMES_ID[now.getMonth()];
+            const hours = String(now.getHours()).padStart(2, '0');
+            const mins = String(now.getMinutes()).padStart(2, '0');
+            return `Diperbarui ${dayName}, ${date} ${monthName} ${hours}.${mins}`;
+        }
+
+        // Muat data dari localStorage
+        function loadFromStorage() {
+            try {
+                const saved = localStorage.getItem(STORAGE_KEY);
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    if (parsed && typeof parsed === 'object') {
+                        appState.selectedYear = typeof parsed.selectedYear === 'number' ? parsed.selectedYear : new Date().getFullYear();
+                        appState.selectedMonth = typeof parsed.selectedMonth === 'number' ? parsed.selectedMonth : new Date().getMonth();
+                        appState.records = (parsed.records && typeof parsed.records === 'object') ? parsed.records : {};
+                    }
+                }
+            } catch (e) {
+                console.error('Gagal memuat data:', e);
+            }
+        }
+
+        // Simpan data ke localStorage & Firebase Realtime Database
+        function saveToStorage() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+            } catch (e) {
+                console.error('Gagal menyimpan data:', e);
+            }
+            if (typeof window.saveToRealtimeDB === 'function') {
+                window.saveToRealtimeDB(appState);
+            }
+        }
+
+        // Terapkan data masuk dari Firebase Realtime Database
+        function applyRemoteState(remoteData) {
+            if (remoteData.records && typeof remoteData.records === 'object') {
+                appState.records = remoteData.records;
+            }
+            if (typeof remoteData.selectedYear === 'number') {
+                appState.selectedYear = remoteData.selectedYear;
+            }
+            if (typeof remoteData.selectedMonth === 'number') {
+                appState.selectedMonth = remoteData.selectedMonth;
+            }
+
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+            } catch (e) {
+                console.error('Gagal menyimpan cache lokal:', e);
+            }
+
+            syncCalendarControls();
+
+            // Jika sedang mengetik di sel atau catatan bebas, perbarui nilai tanpa merusak fokus aktif
+            const freeNotesEl = document.getElementById('free-notes');
+            const isTypingFreeNotes = document.activeElement === freeNotesEl;
+
+            if (!activeCell && !isTypingFreeNotes) {
+                renderCalendarSheet();
+            } else {
+                const record = ensureCurrentRecord();
+                recalculateTotals();
+                updateCharCount();
+                document.getElementById('last-updated').textContent = record.updatedAt || 'Tersimpan otomatis';
+                if (activeCell) {
+                    updateKeypadHeaderInfo();
+                }
+            }
+        }
+
+        // Pastikan objek data untuk bulan & tahun aktif tersedia
+        function ensureCurrentRecord() {
+            const key = getMonthKey(appState.selectedYear, appState.selectedMonth);
+            if (!appState.records[key] || typeof appState.records[key] !== 'object') {
+                appState.records[key] = {
+                    rows: {},
+                    notes: '',
+                    updatedAt: getFormattedTimestamp()
+                };
+            }
+            if (!appState.records[key].rows || typeof appState.records[key].rows !== 'object') {
+                appState.records[key].rows = {};
+            }
+            if (typeof appState.records[key].notes !== 'string') {
+                appState.records[key].notes = '';
+            }
+            return appState.records[key];
+        }
+
+        // Sinkronkan tampilan dropdown bulan & input tahun di header
+        function syncCalendarControls() {
+            document.getElementById('month-selector').value = String(appState.selectedMonth);
+            document.getElementById('year-input').value = String(appState.selectedYear);
+        }
+
+        // Saat bulan atau tahun diubah dari kontrol atas
+        function onCalendarChange() {
+            closeCustomKeypad();
+            const monthVal = parseInt(document.getElementById('month-selector').value, 10);
+            let yearVal = parseInt(document.getElementById('year-input').value, 10);
+
+            if (isNaN(yearVal) || yearVal < 1900) yearVal = 1900;
+            if (yearVal > 2999) yearVal = 2999;
+
+            appState.selectedMonth = monthVal;
+            appState.selectedYear = yearVal;
+            undoStack = [];
+            document.getElementById('btn-undo').disabled = true;
+
+            syncCalendarControls();
+            saveToStorage();
+            renderCalendarSheet();
+        }
+
+        // Pindah bulan maju/mundur (-1 atau +1)
+        function changeMonth(delta) {
+            closeCustomKeypad();
+            let m = appState.selectedMonth + delta;
+            let y = appState.selectedYear;
+            if (m < 0) {
+                m = 11;
+                y -= 1;
+            } else if (m > 11) {
+                m = 0;
+                y += 1;
+            }
+            appState.selectedMonth = m;
+            appState.selectedYear = y;
+            undoStack = [];
+            document.getElementById('btn-undo').disabled = true;
+
+            syncCalendarControls();
+            saveToStorage();
+            renderCalendarSheet();
+        }
+
+        // Pindah tahun maju/mundur (-1 atau +1)
+        function changeYear(delta) {
+            closeCustomKeypad();
+            let y = appState.selectedYear + delta;
+            if (y < 1900) y = 1900;
+            if (y > 2999) y = 2999;
+            appState.selectedYear = y;
+            undoStack = [];
+            document.getElementById('btn-undo').disabled = true;
+
+            syncCalendarControls();
+            saveToStorage();
+            renderCalendarSheet();
+        }
+
+        // Kembali cepat ke bulan & tahun hari ini
+        function goToToday() {
+            closeCustomKeypad();
+            const now = new Date();
+            appState.selectedYear = now.getFullYear();
+            appState.selectedMonth = now.getMonth();
+            undoStack = [];
+            document.getElementById('btn-undo').disabled = true;
+
+            syncCalendarControls();
+            saveToStorage();
+            renderCalendarSheet();
+            showToast(`Menampilkan ${MONTH_NAMES_ID[appState.selectedMonth]} ${appState.selectedYear}`);
+        }
+
+        // Simpan snapshot ke undoStack
+        function pushUndo() {
+            const key = getMonthKey(appState.selectedYear, appState.selectedMonth);
+            const rec = ensureCurrentRecord();
+            undoStack.push({
+                key,
+                snapshot: JSON.stringify(rec)
+            });
+            if (undoStack.length > 25) undoStack.shift();
+            document.getElementById('btn-undo').disabled = false;
+        }
+
+        // Urungkan perubahan terakhir (Undo)
+        function undoLastChange() {
+            if (undoStack.length === 0) return;
+            const last = undoStack.pop();
+            appState.records[last.key] = JSON.parse(last.snapshot);
+            if (undoStack.length === 0) {
+                document.getElementById('btn-undo').disabled = true;
+            }
+            saveToStorage();
+            renderCalendarSheet();
+            if (activeCell) {
+                updateKeypadHeaderInfo();
+            }
+            showToast('Perubahan diurungkan');
+        }
+
+        // Format angka dengan pemisah titik ribuan (contoh: 4700000 -> "4.700.000")
+        function formatNumberDots(num) {
+            if (num === null || num === undefined || isNaN(num)) return '0';
+            const isNeg = num < 0;
+            const absStr = Math.abs(Math.round(num)).toString();
+            const formatted = absStr.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+            return (isNeg ? '-' : '') + formatted;
+        }
+
+        // Mengekstrak nilai numerik murni dari string sel untuk perhitungan Total
+        function extractNumericValue(cellStr) {
+            if (!cellStr) return 0;
+            const trimmed = String(cellStr).trim();
+            if (/^[0-9.\s]+$/.test(trimmed) && /\d/.test(trimmed)) {
+                const digitsOnly = trimmed.replace(/\D/g, '');
+                return digitsOnly ? parseInt(digitsOnly, 10) : 0;
+            }
+            return 0;
+        }
+
+        // Render seluruh tabel berdasarkan Bulan & Tahun Kalender Indonesia
+        function renderCalendarSheet() {
+            const year = appState.selectedYear;
+            const month = appState.selectedMonth;
+            const totalDays = getDaysInMonth(year, month);
+            const record = ensureCurrentRecord();
+
+            const today = new Date();
+            const isCurrentMonthYear = (today.getFullYear() === year && today.getMonth() === month);
+            const todayDate = today.getDate();
+
+            // Judul & Info Kalender
+            document.getElementById('note-title').textContent = `${MONTH_NAMES_ID[month]} ${year}`;
+            document.getElementById('days-info').textContent = `${totalDays} hari`;
+            document.getElementById('last-updated').textContent = record.updatedAt || 'Tersimpan otomatis';
+            document.getElementById('free-notes').value = record.notes || '';
+
+            const tbody = document.getElementById('table-body');
+            tbody.innerHTML = '';
+
+            for (let day = 1; day <= totalDays; day++) {
+                const dayName = getIndonesianDayName(year, month, day);
+                const isSunday = (dayName === 'Min');
+                const isTodayRow = (isCurrentMonthYear && day === todayDate);
+
+                const rowData = record.rows[String(day)] || {
+                    pendapatan: '',
+                    simpanan: '',
+                    pengeluaran: ''
+                };
+
+                const tr = document.createElement('tr');
+                tr.id = `row-day-${day}`;
+                tr.className = isTodayRow
+                    ? 'bg-amber-50/40 transition-colors'
+                    : 'hover:bg-stone-50/70 transition-colors';
+
+                // Cek apakah masing-masing kolom sedang aktif
+                const isPendapatanActive = activeCell && activeCell.day === day && activeCell.field === 'pendapatan';
+                const isSimpananActive = activeCell && activeCell.day === day && activeCell.field === 'simpanan';
+                const isPengeluaranActive = activeCell && activeCell.day === day && activeCell.field === 'pengeluaran';
+
+                tr.innerHTML = `
+                    <td class="text-center py-1 px-1 select-none ${isSunday ? 'bg-rose-50/50' : ''}">
+                        <div class="flex flex-col items-center justify-center leading-tight">
+                            <span class="text-xs font-bold ${isTodayRow ? 'bg-amber-500 text-white px-1.5 py-0.5 rounded-full' : (isSunday ? 'text-rose-600' : 'text-slate-800')}">
+                                ${day}
+                            </span>
+                            <span class="text-[9px] font-medium mt-0.5 ${isSunday ? 'text-rose-500' : 'text-slate-400'}">
+                                ${dayName}
+                            </span>
+                        </div>
+                    </td>
+                    <td>
+                        <div id="cell-${day}-pendapatan"
+                            onclick="selectCellForKeypad(${day}, 'pendapatan')"
+                            class="notes-cell-box font-medium text-slate-900 ${isPendapatanActive ? 'notes-cell-active' : ''}">
+                            ${escapeHtml(rowData.pendapatan)}
+                        </div>
+                    </td>
+                    <td>
+                        <div id="cell-${day}-simpanan"
+                            onclick="selectCellForKeypad(${day}, 'simpanan')"
+                            class="notes-cell-box font-medium text-slate-900 ${isSimpananActive ? 'notes-cell-active' : ''}">
+                            ${escapeHtml(rowData.simpanan)}
+                        </div>
+                    </td>
+                    <td>
+                        <div id="cell-${day}-pengeluaran"
+                            onclick="selectCellForKeypad(${day}, 'pengeluaran')"
+                            class="notes-cell-box font-medium text-slate-900 ${isPengeluaranActive ? 'notes-cell-active' : ''}">
+                            ${escapeHtml(rowData.pengeluaran)}
+                        </div>
+                    </td>
+                    <td class="text-center align-middle">
+                        <button type="button" onclick="clearSingleRow(${day})" title="Kosongkan tgl ${day}"
+                            class="w-full h-10 flex items-center justify-center text-stone-300 hover:text-rose-500 transition text-xs">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            }
+
+            recalculateTotals();
+            updateCharCount();
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+        }
+
+        // ==========================================
+        // LOGIKA KEYBOARD ANGKA CUSTOM BAWAAN APLIKASI
+        // ==========================================
+
+        // Pilih sel dan tampilkan Keyboard Angka Custom di bawah layar
+        function selectCellForKeypad(day, field) {
+            // Lepas fokus dari textarea catatan bebas jika sebelumnya sedang fokus
+            const freeNotesEl = document.getElementById('free-notes');
+            if (document.activeElement === freeNotesEl) {
+                freeNotesEl.blur();
+            }
+
+            // Hapus highlight dari sel sebelumnya
+            if (activeCell) {
+                const prevEl = document.getElementById(`cell-${activeCell.day}-${activeCell.field}`);
+                if (prevEl) prevEl.classList.remove('notes-cell-active');
+            }
+
+            activeCell = { day, field };
+            pushUndo();
+
+            // Tambahkan highlight ke sel baru
+            const currEl = document.getElementById(`cell-${day}-${field}`);
+            if (currEl) {
+                currEl.classList.add('notes-cell-active');
+            }
+
+            updateKeypadHeaderInfo();
+            openCustomKeypad();
+
+            // Pastikan baris yang sedang diisi digulir ke tengah layar agar tidak tertutup keyboard
+            setTimeout(() => {
+                const rowEl = document.getElementById(`row-day-${day}`);
+                if (rowEl) {
+                    rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+            }, 120);
+        }
+
+        // Tampilkan panel keyboard angka custom
+        function openCustomKeypad() {
+            const keypad = document.getElementById('custom-keypad');
+            const toolbar = document.getElementById('bottom-toolbar');
+            const container = document.getElementById('app-container');
+
+            keypad.classList.remove('translate-y-full');
+            toolbar.classList.add('hidden');
+            container.style.paddingBottom = '290px';
+        }
+
+        // Tutup panel keyboard angka custom (saat tombol Centang / Oke ditekan)
+        function closeCustomKeypad() {
+            const keypad = document.getElementById('custom-keypad');
+            const toolbar = document.getElementById('bottom-toolbar');
+            const container = document.getElementById('app-container');
+
+            if (activeCell) {
+                const prevEl = document.getElementById(`cell-${activeCell.day}-${activeCell.field}`);
+                if (prevEl) prevEl.classList.remove('notes-cell-active');
+                activeCell = null;
+            }
+
+            keypad.classList.add('translate-y-full');
+            toolbar.classList.remove('hidden');
+            container.style.paddingBottom = '0px';
+        }
+
+        // Perbarui label info sel & preview angka di atas keyboard custom
+        function updateKeypadHeaderInfo() {
+            if (!activeCell) return;
+            const record = ensureCurrentRecord();
+            const rowData = record.rows[String(activeCell.day)] || {};
+            const val = rowData[activeCell.field] || '0';
+
+            document.getElementById('keypad-target-label').textContent =
+                `Tgl ${activeCell.day} • ${FIELD_LABELS_ID[activeCell.field]}`;
+            document.getElementById('keypad-preview-val').textContent = val;
+        }
+
+        // Saat tombol angka 1-9, 0, 00, atau 000 ditekan pada Keyboard Custom
+        function keypadPress(digitStr) {
+            if (!activeCell) return;
+            const record = ensureCurrentRecord();
+            const dayKey = String(activeCell.day);
+            if (!record.rows[dayKey]) {
+                record.rows[dayKey] = { pendapatan: '', simpanan: '', pengeluaran: '' };
+            }
+
+            const currentRaw = record.rows[dayKey][activeCell.field] || '';
+            const existingDigits = currentRaw.replace(/\D/g, '');
+
+            let combinedDigits = existingDigits + digitStr;
+            combinedDigits = combinedDigits.replace(/^0+/, '');
+
+            if (combinedDigits.length > 13) {
+                combinedDigits = combinedDigits.slice(0, 13);
+            }
+
+            const formattedValue = combinedDigits ? formatNumberDots(parseInt(combinedDigits, 10)) : '0';
+            record.rows[dayKey][activeCell.field] = formattedValue;
+            record.updatedAt = getFormattedTimestamp();
+
+            const cellEl = document.getElementById(`cell-${activeCell.day}-${activeCell.field}`);
+            if (cellEl) {
+                cellEl.textContent = formattedValue;
+            }
+
+            document.getElementById('last-updated').textContent = record.updatedAt;
+            updateKeypadHeaderInfo();
+            saveToStorage();
+            recalculateTotals();
+            updateCharCount();
+        }
+
+        // Tombol Hapus 1 digit terakhir (Backspace)
+        function keypadBackspace() {
+            if (!activeCell) return;
+            const record = ensureCurrentRecord();
+            const dayKey = String(activeCell.day);
+            if (!record.rows[dayKey]) return;
+
+            const currentRaw = record.rows[dayKey][activeCell.field] || '';
+            const existingDigits = currentRaw.replace(/\D/g, '');
+
+            if (existingDigits.length <= 1) {
+                record.rows[dayKey][activeCell.field] = '';
+            } else {
+                const newDigits = existingDigits.slice(0, -1);
+                record.rows[dayKey][activeCell.field] = formatNumberDots(parseInt(newDigits, 10));
+            }
+
+            record.updatedAt = getFormattedTimestamp();
+            const cellEl = document.getElementById(`cell-${activeCell.day}-${activeCell.field}`);
+            if (cellEl) {
+                cellEl.textContent = record.rows[dayKey][activeCell.field];
+            }
+
+            document.getElementById('last-updated').textContent = record.updatedAt;
+            updateKeypadHeaderInfo();
+            saveToStorage();
+            recalculateTotals();
+            updateCharCount();
+        }
+
+        // Tombol C (Bersihkan isi sel aktif)
+        function keypadClear() {
+            if (!activeCell) return;
+            const record = ensureCurrentRecord();
+            const dayKey = String(activeCell.day);
+            if (!record.rows[dayKey]) return;
+
+            record.rows[dayKey][activeCell.field] = '';
+            record.updatedAt = getFormattedTimestamp();
+
+            const cellEl = document.getElementById(`cell-${activeCell.day}-${activeCell.field}`);
+            if (cellEl) {
+                cellEl.textContent = '';
+            }
+
+            document.getElementById('last-updated').textContent = record.updatedAt;
+            updateKeypadHeaderInfo();
+            saveToStorage();
+            recalculateTotals();
+            updateCharCount();
+        }
+
+        // Tombol Strip (--------) untuk menandai libur/kosong
+        function keypadInsertStrip() {
+            if (!activeCell) return;
+            const record = ensureCurrentRecord();
+            const dayKey = String(activeCell.day);
+            if (!record.rows[dayKey]) {
+                record.rows[dayKey] = { pendapatan: '', simpanan: '', pengeluaran: '' };
+            }
+
+            record.rows[dayKey][activeCell.field] = '--------';
+            record.updatedAt = getFormattedTimestamp();
+
+            const cellEl = document.getElementById(`cell-${activeCell.day}-${activeCell.field}`);
+            if (cellEl) {
+                cellEl.textContent = '--------';
+            }
+
+            document.getElementById('last-updated').textContent = record.updatedAt;
+            updateKeypadHeaderInfo();
+            saveToStorage();
+            recalculateTotals();
+            updateCharCount();
+        }
+
+        // Tombol Lanjut ke kolom berikutnya (Pendapatan -> Simpanan -> Pengeluaran -> Tgl berikutnya)
+        function keypadMoveNext() {
+            if (!activeCell) return;
+            const totalDays = getDaysInMonth(appState.selectedYear, appState.selectedMonth);
+            const currFieldIdx = FIELD_ORDER.indexOf(activeCell.field);
+
+            if (currFieldIdx < FIELD_ORDER.length - 1) {
+                selectCellForKeypad(activeCell.day, FIELD_ORDER[currFieldIdx + 1]);
+            } else if (activeCell.day < totalDays) {
+                selectCellForKeypad(activeCell.day + 1, FIELD_ORDER[0]);
+            } else {
+                keypadDone();
+            }
+        }
+
+        // Tombol Centang (✓) di Pojok Kanan Bawah: Menyatakan Selesai / Oke
+        function keypadDone() {
+            closeCustomKeypad();
+            showToast('Selesai disimpan');
+        }
+
+        // Kosongkan 1 baris tanggal tertentu
+        function clearSingleRow(day) {
+            const record = ensureCurrentRecord();
+            const dayKey = String(day);
+            if (!record.rows[dayKey]) return;
+
+            pushUndo();
+            record.rows[dayKey] = { pendapatan: '', simpanan: '', pengeluaran: '' };
+            record.updatedAt = getFormattedTimestamp();
+
+            saveToStorage();
+            renderCalendarSheet();
+            if (activeCell && activeCell.day === day) {
+                updateKeypadHeaderInfo();
+            }
+            showToast(`Baris tgl ${day} dikosongkan`);
+        }
+
+        // Hitung ulang Total di baris paling bawah tabel & Sisa Kas Bersih
+        function recalculateTotals() {
+            const record = ensureCurrentRecord();
+            const totalDays = getDaysInMonth(appState.selectedYear, appState.selectedMonth);
+
+            let sumPendapatan = 0;
+            let sumSimpanan = 0;
+            let sumPengeluaran = 0;
+
+            for (let day = 1; day <= totalDays; day++) {
+                const r = record.rows[String(day)];
+                if (r) {
+                    sumPendapatan += extractNumericValue(r.pendapatan);
+                    sumSimpanan += extractNumericValue(r.simpanan);
+                    sumPengeluaran += extractNumericValue(r.pengeluaran);
+                }
+            }
+
+            document.getElementById('total-pendapatan').textContent = formatNumberDots(sumPendapatan);
+            document.getElementById('total-simpanan').textContent = formatNumberDots(sumSimpanan);
+            document.getElementById('total-pengeluaran').textContent = formatNumberDots(sumPengeluaran);
+
+            const sisaSimpanan = sumSimpanan - sumPengeluaran;
+            const netEl = document.getElementById('net-balance');
+            netEl.textContent = `Rp ${formatNumberDots(sisaSimpanan)}`;
+            netEl.className = `text-base font-bold ${sisaSimpanan < 0 ? 'text-rose-600' : 'text-blue-700'}`;
+        }
+
+        // Update catatan bebas di bawah tabel
+        function updateFreeNotes(val) {
+            const record = ensureCurrentRecord();
+            record.notes = val;
+            record.updatedAt = getFormattedTimestamp();
+            document.getElementById('last-updated').textContent = record.updatedAt;
+            saveToStorage();
+            updateCharCount();
+        }
+
+        // Hitung jumlah karakter
+        function updateCharCount() {
+            const record = ensureCurrentRecord();
+            let count = (record.notes || '').length;
+            Object.values(record.rows).forEach(r => {
+                if (r && typeof r === 'object') {
+                    count += (r.pendapatan || '').length + (r.simpanan || '').length + (r.pengeluaran || '').length;
+                }
+            });
+            document.getElementById('char-count').textContent = `${count} karakter`;
+        }
+
+        // Modal Konfirmasi Kosongkan Bulan Ini
+        function openClearSheetModal() {
+            closeCustomKeypad();
+            const titleLabel = `${MONTH_NAMES_ID[appState.selectedMonth]} ${appState.selectedYear}`;
+            const modal = document.getElementById('confirm-modal');
+            document.getElementById('modal-title').textContent = `Kosongkan ${titleLabel}?`;
+            document.getElementById('modal-desc').textContent = `Semua catatan pendapatan, simpanan, pengeluaran, dan catatan bawah pada bulan ${titleLabel} akan dihapus.`;
+
+            document.getElementById('modal-confirm-btn').onclick = () => {
+                pushUndo();
+                const key = getMonthKey(appState.selectedYear, appState.selectedMonth);
+                appState.records[key] = {
+                    rows: {},
+                    notes: '',
+                    updatedAt: getFormattedTimestamp()
+                };
+                saveToStorage();
+                renderCalendarSheet();
+                closeConfirmModal();
+                showToast(`Catatan ${titleLabel} dikosongkan`);
+            };
+
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeConfirmModal() {
+            const modal = document.getElementById('confirm-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        // Salin catatan sebagai teks rapi (WhatsApp / Clipboard)
+        function copyAsText() {
+            const year = appState.selectedYear;
+            const month = appState.selectedMonth;
+            const totalDays = getDaysInMonth(year, month);
+            const record = ensureCurrentRecord();
+            const title = `${MONTH_NAMES_ID[month]} ${year}`;
+
+            let sumPendapatan = 0;
+            let sumSimpanan = 0;
+            let sumPengeluaran = 0;
+
+            let lines = [];
+            lines.push(`*Pembukuan Warung - ${title}*`);
+            lines.push(`Tgl | Pendapatan | Simpanan | Pengeluaran`);
+            lines.push(`-----------------------------------------`);
+
+            for (let day = 1; day <= totalDays; day++) {
+                const r = record.rows[String(day)] || {};
+                sumPendapatan += extractNumericValue(r.pendapatan);
+                sumSimpanan += extractNumericValue(r.simpanan);
+                sumPengeluaran += extractNumericValue(r.pengeluaran);
+
+                if (r.pendapatan || r.simpanan || r.pengeluaran) {
+                    const dayName = getIndonesianDayName(year, month, day);
+                    lines.push(`${day} (${dayName}): ${r.pendapatan || '-'} | ${r.simpanan || '-'} | ${r.pengeluaran || '-'}`);
+                }
+            }
+
+            lines.push(`-----------------------------------------`);
+            lines.push(`*TOTAL PENDAPATAN:* Rp ${formatNumberDots(sumPendapatan)}`);
+            lines.push(`*TOTAL SIMPANAN:* Rp ${formatNumberDots(sumSimpanan)}`);
+            lines.push(`*TOTAL PENGELUARAN:* Rp ${formatNumberDots(sumPengeluaran)}`);
+            lines.push(`*SISA SIMPANAN (Simpanan - Pengeluaran):* Rp ${formatNumberDots(sumSimpanan - sumPengeluaran)}`);
+
+            if (record.notes && record.notes.trim() !== '') {
+                lines.push('');
+                lines.push(record.notes.trim());
+            }
+
+            const tempTextarea = document.createElement('textarea');
+            tempTextarea.value = lines.join('\n');
+            tempTextarea.style.position = 'fixed';
+            tempTextarea.style.opacity = '0';
+            document.body.appendChild(tempTextarea);
+            tempTextarea.select();
+            try {
+                document.execCommand('copy');
+                showToast('Catatan disalin! Siap ditempel ke WhatsApp');
+            } catch (err) {
+                showToast('Gagal menyalin teks');
+            }
+            document.body.removeChild(tempTextarea);
+        }
+
+        // Export ke file Excel / CSV
+        function exportToCSV() {
+            const year = appState.selectedYear;
+            const month = appState.selectedMonth;
+            const totalDays = getDaysInMonth(year, month);
+            const record = ensureCurrentRecord();
+            const title = `${MONTH_NAMES_ID[month]}_${year}`;
+
+            let sumPendapatan = 0;
+            let sumSimpanan = 0;
+            let sumPengeluaran = 0;
+
+            const csvRows = [
+                ['Tanggal', 'Hari', 'Pendapatan', 'Simpanan', 'Pengeluaran']
+            ];
+
+            for (let day = 1; day <= totalDays; day++) {
+                const r = record.rows[String(day)] || {};
+                const dayName = getIndonesianDayName(year, month, day);
+                sumPendapatan += extractNumericValue(r.pendapatan);
+                sumSimpanan += extractNumericValue(r.simpanan);
+                sumPengeluaran += extractNumericValue(r.pengeluaran);
+
+                csvRows.push([
+                    `"${day}"`,
+                    `"${dayName}"`,
+                    `"${(r.pendapatan || '').replace(/"/g, '""')}"`,
+                    `"${(r.simpanan || '').replace(/"/g, '""')}"`,
+                    `"${(r.pengeluaran || '').replace(/"/g, '""')}"`
+                ]);
+            }
+
+            csvRows.push([
+                '"TOTAL"',
+                '""',
+                `"${formatNumberDots(sumPendapatan)}"`,
+                `"${formatNumberDots(sumSimpanan)}"`,
+                `"${formatNumberDots(sumPengeluaran)}"`
+            ]);
+
+            if (record.notes && record.notes.trim() !== '') {
+                csvRows.push([]);
+                csvRows.push(['"Catatan Tambahan:"']);
+                csvRows.push([`"${record.notes.replace(/"/g, '""')}"`]);
+            }
+
+            const csvString = '\uFEFF' + csvRows.map(row => row.join(';')).join('\n');
+            const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `Pembukuan_Warung_${title}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            showToast(`File ${title}.csv diunduh`);
+        }
+
+        // Tampilkan pesan notifikasi singkat
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toast-msg').textContent = msg;
+            toast.classList.remove('-translate-y-10', 'opacity-0');
+            setTimeout(() => {
+                toast.classList.add('-translate-y-10', 'opacity-0');
+            }, 2200);
+        }
+
+        // Inisialisasi aplikasi saat halaman dimuat
+        window.addEventListener('DOMContentLoaded', () => {
+            loadFromStorage();
+            syncCalendarControls();
+            renderCalendarSheet();
+
+            if (typeof window.listenRealtimeDB === 'function') {
+                window.listenRealtimeDB((remoteData) => {
+                    applyRemoteState(remoteData);
+                });
+            }
+        });
+    </script>
+</body>
+</html>
